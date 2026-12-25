@@ -656,6 +656,27 @@ const IMAGE_JPEG_QUALITY = 0.8;
 // faster (Apps Script's own per-call overhead stays the same either way, but the encode+
 // transfer time scales with size). Leaves PDFs and already-small images alone; falls back
 // to the original file if anything about the resize fails (e.g. an unsupported image type).
+// ブラウザがファイルの種類を判別できない場合(Officeが無いパソコンのExcel等)は拡張子から決める
+const EXCEL_MIME = {
+  xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  xls:'application/vnd.ms-excel',
+  xlsm:'application/vnd.ms-excel.sheet.macroEnabled.12',
+};
+function mimeOf(file){
+  const ext = String(file.name || '').split('.').pop().toLowerCase();
+  return file.type || EXCEL_MIME[ext] || 'application/octet-stream';
+}
+// 添付の種類。type が空のものは以前からの写真として扱う
+function fileKind(type){
+  const t = String(type || '').toLowerCase();
+  if (t.includes('pdf')) return 'pdf';
+  if (t.includes('spreadsheet') || t.includes('excel')) return 'excel';
+  if (!t || t.startsWith('image')) return 'image';
+  return 'other';
+}
+const DOC_ACCEPT = 'application/pdf,image/*,.xlsx,.xls,.xlsm';
+const FILE_BADGE = { pdf:['📄','PDF'], excel:['📊','Excel'], other:['📎','ファイル'] };
+
 function compressImage(file){
   if (!file.type || !file.type.startsWith('image/') || file.type === 'image/svg+xml'){
     return Promise.resolve(file);
@@ -697,7 +718,7 @@ function makeGasAssets(apiUrl){
     async upload(file, target){
       const toSend = await compressImage(file);
       const base64 = await fileToBase64(toSend);
-      const body = { action:'uploadFile', filename:toSend.name, mimeType:toSend.type||'application/octet-stream', base64 };
+      const body = { action:'uploadFile', filename:toSend.name, mimeType:mimeOf(toSend), base64 };
       if (target){ body.jobId = target.jobId; body.field = target.field; }
       const r = await post(body);
       if (r.error) throw new Error(r.error);
@@ -1541,14 +1562,14 @@ function renderAttachGrid(gridId, hintId, getList, setList, accept, deleteLabel,
   const canUpload = !!assetsApi;
   const list = getList();
   const normalized = list.map(raw => typeof raw === 'string' ? {id:raw, type:'image'} : raw);
-  const imageItems = normalized.filter(it => !((it.type||'').includes('pdf')));
+  const imageItems = normalized.filter(it => fileKind(it.type) === 'image');
   grid.innerHTML = normalized.map(item=>{
-    const isPdf = (item.type||'').includes('pdf');
+    const kind = fileKind(item.type);
     const src = item.url || ('/_blob/' + item.id); // item.url: Drive link, or a local preview while uploading
-    const imgIndex = isPdf ? -1 : imageItems.indexOf(item);
+    const imgIndex = kind === 'image' ? imageItems.indexOf(item) : -1;
     return `<div class="photo-thumb${item.uploading?' uploading':''}">
-      ${isPdf
-        ? `<a href="${src}" target="_blank" rel="noopener" class="pdf-thumb">📄<span>PDF</span></a>`
+      ${kind !== 'image'
+        ? `<a href="${src}" target="_blank" rel="noopener" class="pdf-thumb">${FILE_BADGE[kind][0]}<span>${FILE_BADGE[kind][1]}</span></a>`
         : `<button type="button" class="photo-view" data-img-index="${imgIndex}"><img src="${src}" alt="添付ファイル"></button>`}
       ${canUpload ? `<button class="thumb-delete" data-id="${item.id}" aria-label="${deleteLabel}">✕</button>` : ''}
     </div>`;
@@ -1587,7 +1608,7 @@ function renderAttachGrid(gridId, hintId, getList, setList, accept, deleteLabel,
       const previewUrl = URL.createObjectURL(file);
       const task = { cancelled:false };
       uploadTasks[tempId] = task;
-      setList([...getList(), {id:tempId, type:file.type, url:previewUrl, uploading:true}]);
+      setList([...getList(), {id:tempId, type:mimeOf(file), url:previewUrl, uploading:true}]);
       renderAttachGrid(gridId, hintId, getList, setList, accept, deleteLabel, addLabel, uploadFailMsg, persist);
 
       uploadManager.add(async ()=>{
@@ -1675,16 +1696,16 @@ function renderPhotoGrid(persist){
   renderAttachGrid('photoGrid', 'photoHint', ()=>pendingPhotos, v=>{pendingPhotos=v;}, 'image/*', '写真を削除', '写真を追加', '写真のアップロードに失敗しました', persist);
 }
 function renderContractorEstimateGrid(persist){
-  renderAttachGrid('contractorEstimateGrid', 'contractorEstimateHint', ()=>pendingContractorEstimateDocs, v=>{pendingContractorEstimateDocs=v;}, 'application/pdf,image/*', 'ファイルを削除', '業者見積書を追加', '業者見積書のアップロードに失敗しました', persist);
+  renderAttachGrid('contractorEstimateGrid', 'contractorEstimateHint', ()=>pendingContractorEstimateDocs, v=>{pendingContractorEstimateDocs=v;}, DOC_ACCEPT, 'ファイルを削除', '業者見積書を追加', '業者見積書のアップロードに失敗しました', persist);
 }
 function renderContractorInvoiceGrid(persist){
-  renderAttachGrid('contractorInvoiceGrid', 'contractorInvoiceHint', ()=>pendingContractorInvoiceDocs, v=>{pendingContractorInvoiceDocs=v;}, 'application/pdf,image/*', 'ファイルを削除', '業者請求書を追加', '業者請求書のアップロードに失敗しました', persist);
+  renderAttachGrid('contractorInvoiceGrid', 'contractorInvoiceHint', ()=>pendingContractorInvoiceDocs, v=>{pendingContractorInvoiceDocs=v;}, DOC_ACCEPT, 'ファイルを削除', '業者請求書を追加', '業者請求書のアップロードに失敗しました', persist);
 }
 function renderEstimateGrid(persist){
-  renderAttachGrid('estimateGrid', 'estimateHint', ()=>pendingEstimateDocs, v=>{pendingEstimateDocs=v;}, 'application/pdf,image/*', 'ファイルを削除', '見積書を追加', '見積書のアップロードに失敗しました', persist);
+  renderAttachGrid('estimateGrid', 'estimateHint', ()=>pendingEstimateDocs, v=>{pendingEstimateDocs=v;}, DOC_ACCEPT, 'ファイルを削除', '見積書を追加', '見積書のアップロードに失敗しました', persist);
 }
 function renderInvoiceGrid(persist){
-  renderAttachGrid('invoiceGrid', 'invoiceHint', ()=>pendingInvoiceDocs, v=>{pendingInvoiceDocs=v;}, 'application/pdf,image/*', 'ファイルを削除', '請求書を追加', '請求書のアップロードに失敗しました', persist);
+  renderAttachGrid('invoiceGrid', 'invoiceHint', ()=>pendingInvoiceDocs, v=>{pendingInvoiceDocs=v;}, DOC_ACCEPT, 'ファイルを削除', '請求書を追加', '請求書のアップロードに失敗しました', persist);
 }
 
 /* ---------- sample data ---------- */
