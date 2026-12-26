@@ -1569,7 +1569,7 @@ function renderAttachGrid(gridId, hintId, getList, setList, accept, deleteLabel,
     const imgIndex = kind === 'image' ? imageItems.indexOf(item) : -1;
     return `<div class="photo-thumb${item.uploading?' uploading':''}">
       ${kind !== 'image'
-        ? `<a href="${src}" target="_blank" rel="noopener" class="pdf-thumb">${FILE_BADGE[kind][0]}<span>${FILE_BADGE[kind][1]}</span></a>`
+        ? `<a href="${kind === 'excel' && !item.uploading ? 'https://drive.google.com/uc?export=download&id=' + encodeURIComponent(item.id) : src}" target="_blank" rel="noopener" class="pdf-thumb"${kind === 'excel' ? ' title="クリックでExcelファイルをダウンロード"' : ''}>${FILE_BADGE[kind][0]}<span>${FILE_BADGE[kind][1]}</span></a>`
         : `<button type="button" class="photo-view" data-img-index="${imgIndex}"><img src="${src}" alt="添付ファイル"></button>`}
       ${canUpload ? `<button class="thumb-delete" data-id="${item.id}" aria-label="${deleteLabel}">✕</button>` : ''}
     </div>`;
